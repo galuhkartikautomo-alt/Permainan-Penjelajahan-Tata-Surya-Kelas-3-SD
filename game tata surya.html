@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Game Petualangan Tata Surya - Kelas 3 SD</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body { margin: 0; overflow: hidden; background: radial-gradient(circle at center, #1b2735 0%, #090a0f 100%); font-family: 'Segoe UI', sans-serif; }
+        canvas { display: block; }
+        #ui-layer {
+            position: absolute;
+            top: 0; left: 0; width: 100%; height: 100%;
+            pointer-events: none;
+            color: white;
+        }
+        .interactive-panel {
+            pointer-events: auto;
+            background: rgba(0, 0, 0, 0.7);
+            backdrop-filter: blur(10px);
+            border: 2px solid rgba(255, 255, 255, 0.1);
+            border-radius: 1rem;
+            padding: 1.2rem;
+        }
+        .info-card {
+            position: absolute;
+            bottom: 2rem; left: 50%;
+            transform: translateX(-50%);
+            width: 90%; max-width: 500px;
+            display: none;
+            z-index: 50;
+        }
+        .game-panel {
+            position: absolute;
+            top: 1rem; right: 1rem;
+            width: 280px;
+        }
+        .speed-control {
+            position: absolute;
+            bottom: 2rem; right: 2rem;
+            width: 200px;
+        }
+        input[type=range] {
+            width: 100%;
+            cursor: pointer;
+        }
+        .glow-text {
+            text-shadow: 0 0 10px rgba(74, 144, 226, 0.8);
+        }
+        .btn-action {
+            background: #4a90e2;
+            padding: 0.5rem 1rem;
+            border-radius: 0.5rem;
+            font-weight: bold;
+            transition: all 0.2s;
+            pointer-events: auto;
+        }
+        .btn-action:hover { background: #357abd; transform: scale(1.05); }
+        .btn-close {
+            background: #ef4444;
+            padding: 0.4rem 0.8rem;
+            border-radius: 0.5rem;
+            font-weight: bold;
+        }
+        .mission-pulse {
+            animation: pulse 2s infinite;
+        }
+        @keyframes pulse {
+            0% { box-shadow: 0 0 0 0 rgba(234, 179, 8, 0.4); }
+            70% { box-shadow: 0 0 0 10px rgba(234, 179, 8, 0); }
+            100% { box-shadow: 0 0 0 0 rgba(234, 179, 8, 0); }
+        }
+    </style>
+</head>
+<body>
+
+    <div id="ui-layer">
+        <!-- Header -->
+        <div class="p-6">
+            <h1 class="text-3xl font-black glow-text">🚀 Misi Tata Surya</h1>
+            <p class="text-blue-300 opacity-80" id="game-status">Kumpulkan poin dengan menyelesaikan misi!</p>
+        </div>
+
+        <!-- Game Mission Panel -->
+        <div class="game-panel interactive-panel border-yellow-500/50 mission-pulse">
+            <div class="flex justify-between items-center mb-2">
+                <span class="text-yellow-400 font-bold uppercase text-xs tracking-widest">Misi Aktif</span>
+                <span class="bg-blue-600 px-2 py-0.5 rounded text-xs">Skor: <span id="score">0</span></span>
+            </div>
+            <p id="mission-text" class="text-sm font-medium mb-3">Memulai sistem...</p>
+            <button class="btn-action w-full text-sm" onclick="startNewMission()">Mulai Misi Baru</button>
+        </div>
+
+        <!-- Speed Control -->
+        <div class="speed-control interactive-panel text-xs">
+            <label class="block mb-1 font-bold">⏱️ Kecepatan: <span id="speed-val">1x</span></label>
+            <input type="range" id="speed-slider" min="0" max="5" step="0.1" value="1">
+        </div>
+
+        <!-- Info Card / Mission Success -->
+        <div id="info-card" class="info-card interactive-panel border-blue-500">
+            <div class="flex justify-between items-start mb-3">
+                <h2 id="planet-name" class="text-2xl font-bold text-yellow-400">Planet</h2>
+                <button class="btn-close text-xs" onclick="closeInfo()">Tutup</button>
+            </div>
+            <p id="planet-desc" class="text-base leading-snug mb-4 font-light">Deskripsi.</p>
+            <div id="success-message" class="hidden bg-green-900/40 p-3 rounded-lg border border-green-400/30 mb-4">
+                <span class="block text-green-300 font-bold text-sm">✅ MISI BERHASIL!</span>
+                <p class="text-xs text-gray-200">Hebat! Kamu menemukan planet yang benar. Poin bertambah!</p>
+            </div>
+            <div class="bg-blue-900/30 p-3 rounded-lg border border-blue-400/30">
+                <span class="block text-blue-300 font-bold text-xs uppercase mb-1">💡 Fakta Seru</span>
+                <p id="planet-fun-fact" class="italic text-sm text-gray-200">Fakta menarik planet.</p>
+            </div>
+        </div>
+
+        <!-- Instructions -->
+        <div class="absolute bottom-6 left-6 text-left opacity-50 text-[10px] hidden md:block">
+            🖱️ Klik & Geser: Putar Kamera | 🔍 Scroll: Zoom | 👆 Klik Planet: Temukan Misi
+        </div>
+    </div>
+
+    <script>
+        let scene, camera, renderer, sun, starField;
+        let planets = [];
+        let timeSpeed = 1;
+        let raycaster = new THREE.Raycaster();
+        let mouse = new THREE.Vector2();
+        
+        // Game State
+        let currentMissionTarget = null;
+        let score = 0;
+
+        const planetData = [
+            { name: "Merkurius", color: 0xA5A5A5, size: 0.7, distance: 18, speed: 0.04, desc: "Planet terkecil dan paling dekat dengan Matahari. Di sini tidak ada udara!", fact: "Suhu siang harinya bisa mencapai 430 derajat Celcius!", clue: "Cari planet terkecil yang paling dekat dengan Matahari!" },
+            { name: "Venus", color: 0xFFD39B, size: 1.1, distance: 26, speed: 0.015, desc: "Planet tercantik tapi paling panas karena dikelilingi awan tebal.", fact: "Satu hari di Venus lebih lama dari satu tahunnya!", clue: "Cari planet yang paling panas dan berwarna kekuningan!" },
+            { name: "Bumi", color: 0x2271B3, size: 1.2, distance: 35, speed: 0.01, desc: "Inilah rumah kita! Satu-satunya planet yang punya air dan oksigen.", fact: "Bumi adalah satu-satunya planet yang tidak dinamai dari dewa Romawi.", clue: "Cari planet biru yang menjadi tempat tinggal kita!" },
+            { name: "Mars", color: 0xE27B58, size: 0.9, distance: 45, speed: 0.008, desc: "Dikenal sebagai 'Planet Merah' karena tanahnya mengandung besi berkarat.", fact: "Mars punya debu setan (tornado debu) yang sangat besar!", clue: "Cari planet merah yang berdebu!" },
+            { name: "Jupiter", color: 0xD39C7E, size: 3.2, distance: 65, speed: 0.004, desc: "Raja para planet! Jupiter sangat besar, semua planet lain bisa masuk ke dalamnya.", fact: "Jupiter punya 79 bulan (satelit) yang mengelilinginya!", clue: "Cari planet paling besar di Tata Surya!" },
+            { name: "Saturnus", color: 0xC5AB6E, size: 2.8, distance: 85, speed: 0.002, desc: "Planet tercantik karena memiliki cincin raksasa yang terbuat dari es.", fact: "Saturnus sangat ringan, jika ada kolam raksasa, dia bisa mengapung!", clue: "Cari planet yang memiliki cincin paling besar!" },
+            { name: "Uranus", color: 0xB5E3E3, size: 1.8, distance: 105, speed: 0.0015, desc: "Planet es raksasa yang dingin. Uranus berputar miring seperti bola yang menggelinding.", fact: "Uranus memiliki 13 cincin tipis yang sulit dilihat.", clue: "Cari planet biru muda yang berputar miring!" },
+            { name: "Neptunus", color: 0x4B70DD, size: 1.7, distance: 125, speed: 0.001, desc: "Planet terjauh yang sangat dingin dan berangin kencang.", fact: "Warna birunya berasal dari gas metana di atmosfernya.", clue: "Cari planet biru yang paling jauh dari Matahari!" }
+        ];
+
+        function init() {
+            scene = new THREE.Scene();
+            camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.1, 2000);
+            camera.position.set(0, 120, 200);
+            camera.lookAt(0, 0, 0);
+
+            renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(window.devicePixelRatio);
+            document.body.appendChild(renderer.domElement);
+
+            // Background Stars
+            const starGeo = new THREE.BufferGeometry();
+            const starPoints = [];
+            for (let i = 0; i < 6000; i++) {
+                starPoints.push((Math.random() - 0.5) * 1500, (Math.random() - 0.5) * 1500, (Math.random() - 0.5) * 1500);
+            }
+            starGeo.setAttribute('position', new THREE.Float32BufferAttribute(starPoints, 3));
+            starField = new THREE.Points(starGeo, new THREE.PointsMaterial({ color: 0xffffff, size: 0.7 }));
+            scene.add(starField);
+
+            // Sun
+            const sunGeo = new THREE.SphereGeometry(10, 64, 64);
+            const sunMat = new THREE.MeshBasicMaterial({ color: 0xFFDD44 });
+            sun = new THREE.Mesh(sunGeo, sunMat);
+            sun.userData = { name: "Matahari", desc: "Matahari adalah bintang raksasa yang menjadi pusat Tata Surya kita.", fact: "Cahaya Matahari butuh 8 menit untuk sampai ke Bumi." };
+            scene.add(sun);
+
+            // Lighting
+            const sunLight = new THREE.PointLight(0xffffff, 2.5, 500);
+            scene.add(sunLight);
+            scene.add(new THREE.AmbientLight(0x404040, 0.6));
+
+            // Create Planets
+            planetData.forEach((data) => {
+                const group = new THREE.Group();
+                
+                // Orbit Line
+                const orbitCurve = new THREE.EllipseCurve(0, 0, data.distance, data.distance);
+                const points = orbitCurve.getPoints(128);
+                const orbitGeo = new THREE.BufferGeometry().setFromPoints(points);
+                const orbitMat = new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.1 });
+                const orbitLine = new THREE.LineLoop(orbitGeo, orbitMat);
+                orbitLine.rotation.x = Math.PI / 2;
+                scene.add(orbitLine);
+
+                // Planet
+                const pGeo = new THREE.SphereGeometry(data.size, 32, 32);
+                const pMat = new THREE.MeshPhongMaterial({ 
+                    color: data.color, 
+                    shininess: 20
+                });
+                const pMesh = new THREE.Mesh(pGeo, pMat);
+                
+                if(data.name === "Saturnus") {
+                    const rGeo = new THREE.RingGeometry(data.size + 1, data.size + 4, 64);
+                    const rMat = new THREE.MeshBasicMaterial({ color: 0x888888, side: THREE.DoubleSide, transparent: true, opacity: 0.5 });
+                    const rMesh = new THREE.Mesh(rGeo, rMat);
+                    rMesh.rotation.x = Math.PI / 2.2;
+                    pMesh.add(rMesh);
+                }
+
+                group.add(pMesh);
+                scene.add(group);
+                
+                planets.push({
+                    group: group,
+                    mesh: pMesh,
+                    data: data,
+                    angle: Math.random() * Math.PI * 2
+                });
+            });
+
+            // UI Events
+            document.getElementById('speed-slider').addEventListener('input', (e) => {
+                timeSpeed = parseFloat(e.target.value);
+                document.getElementById('speed-val').innerText = timeSpeed.toFixed(1) + 'x';
+            });
+
+            window.addEventListener('mousedown', onPointerDown);
+            window.addEventListener('wheel', onWheel);
+            window.addEventListener('resize', onWindowResize);
+
+            startNewMission();
+            animate();
+        }
+
+        function startNewMission() {
+            const randomIndex = Math.floor(Math.random() * planetData.length);
+            currentMissionTarget = planetData[randomIndex];
+            document.getElementById('mission-text').innerText = "🔎 MISI: " + currentMissionTarget.clue;
+            document.getElementById('game-status').innerText = "Temukan " + currentMissionTarget.name + "!";
+            closeInfo();
+        }
+
+        function onPointerDown(e) {
+            mouse.x = (e.clientX / window.innerWidth) * 2 - 1;
+            mouse.y = -(e.clientY / window.innerHeight) * 2 + 1;
+
+            raycaster.setFromCamera(mouse, camera);
+            const targets = [sun, ...planets.map(p => p.mesh)];
+            const intersects = raycaster.intersectObjects(targets);
+
+            if (intersects.length > 0) {
+                const target = intersects[0].object;
+                const info = target === sun ? target.userData : planets.find(p => p.mesh === target).data;
+                checkMission(info);
+            }
+
+            // Drag Rotation Logic
+            let isDragging = true;
+            let prevMouse = { x: e.clientX, y: e.clientY };
+            
+            const moveHandler = (me) => {
+                if(!isDragging) return;
+                let dx = me.clientX - prevMouse.x;
+                let dy = me.clientY - prevMouse.y;
+                
+                camera.position.x = camera.position.x * Math.cos(dx * 0.005) + camera.position.z * Math.sin(dx * 0.005);
+                camera.position.z = camera.position.z * Math.cos(dx * 0.005) - camera.position.x * Math.sin(dx * 0.005);
+                camera.position.y = Math.max(10, Math.min(camera.position.y + dy * 0.5, 400));
+                camera.lookAt(0, 0, 0);
+                
+                prevMouse = { x: me.clientX, y: me.clientY };
+            };
+
+            const upHandler = () => {
+                isDragging = false;
+                window.removeEventListener('mousemove', moveHandler);
+                window.removeEventListener('mouseup', upHandler);
+            };
+
+            window.addEventListener('mousemove', moveHandler);
+            window.addEventListener('mouseup', upHandler);
+        }
+
+        function checkMission(planet) {
+            showInfo(planet);
+            const successBox = document.getElementById('success-message');
+            
+            if (currentMissionTarget && planet.name === currentMissionTarget.name) {
+                score += 10;
+                document.getElementById('score').innerText = score;
+                successBox.classList.remove('hidden');
+                currentMissionTarget = null; // Clear target until new mission
+                document.getElementById('mission-text').innerText = "Hebat! Misi selesai. Klik 'Mulai Misi Baru' untuk lanjut.";
+            } else {
+                successBox.classList.add('hidden');
+            }
+        }
+
+        function onWheel(e) {
+            let zoom = camera.position.length();
+            let delta = e.deltaY * 0.15;
+            if (zoom + delta > 40 && zoom + delta < 600) {
+                camera.position.setLength(zoom + delta);
+            }
+        }
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        function showInfo(data) {
+            document.getElementById('planet-name').innerText = data.name;
+            document.getElementById('planet-desc').innerText = data.desc;
+            document.getElementById('planet-fun-fact').innerText = data.fact;
+            document.getElementById('info-card').style.display = 'block';
+        }
+
+        function closeInfo() {
+            document.getElementById('info-card').style.display = 'none';
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+
+            sun.rotation.y += 0.002;
+
+            planets.forEach(p => {
+                p.angle += p.data.speed * timeSpeed * 0.5;
+                p.mesh.position.x = Math.cos(p.angle) * p.data.distance;
+                p.mesh.position.z = Math.sin(p.angle) * p.data.distance;
+                p.mesh.rotation.y += 0.02 * timeSpeed;
+            });
+
+            starField.rotation.y += 0.0001;
+
+            renderer.render(scene, camera);
+        }
+
+        window.onload = init;
+    </script>
+</body>
+</html>
